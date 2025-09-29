@@ -1,0 +1,42 @@
+dataset citeseer | num nodes 3327 | num edge 9104 | num node feats 3703 | num classes 6
+Namespace(dataset='citeseer', data_dir='./data/', seed=42, cpu=False, device=0, epochs=200, runs=5, metric='acc', split='random', num_clusters=192, global_nodes_per_class=1, learn_global=False, h_dim=128, layers=2, local_type='GAT', use_cache=False, n_head=4, use_res=True, norm_type='rms', norm_pos='pre', lr=0.001, wd=0.0001, dropout=0.7, attn_dropout=0.3, semi=False, display_step=100, save_model=False, postfix='M3Dphormer', model_dir='./model/', save_result=False)
+MODEL: M3Dphormer(
+  (lin): Linear(in_features=3703, out_features=128, bias=True)
+  (layers): ModuleList(
+    (0-1): 2 x M3DLayer(
+      (norm1): RMSNorm()
+      (attn_moe): BiAttentionMoeLayer(
+        (share_experts): ModuleList(
+          (0): DualAttention(
+            (attn_dropout): Dropout(p=0.3, inplace=False)
+            (lin_a): Linear(in_features=128, out_features=128, bias=True)
+            (leakyrelu): LeakyReLU(negative_slope=0.2)
+            (lin_v): Linear(in_features=128, out_features=128, bias=True)
+          )
+        )
+        (router_experts): ModuleList(
+          (0-1): 2 x DualAttention(
+            (attn_dropout): Dropout(p=0.3, inplace=False)
+            (lin_q): Linear(in_features=128, out_features=128, bias=True)
+            (lin_k): Linear(in_features=128, out_features=128, bias=True)
+            (lin_v): Linear(in_features=128, out_features=128, bias=True)
+          )
+        )
+      )
+      (dropout1): Dropout(p=0.7, inplace=False)
+      (res): Linear(in_features=128, out_features=128, bias=True)
+      (act): ReLU()
+    )
+  )
+  (cls): Linear(in_features=128, out_features=6, bias=True)
+  (in_dropout): Dropout(p=0.7, inplace=False)
+  (in_act): ReLU()
+)
+total parameters:  773638  total trainable parameters:  773638
+Train Loss: 0.2607, Train Acc: 91.34%, Valid Loss: 0.8915, Valid Acc: 76.05%, Test Loss: 0.8797, Test Acc: 77.67%
+Train Loss: 0.3819, Train Acc: 86.77%, Valid Loss: 0.8097, Valid Acc: 76.05%, Test Loss: 0.7884, Test Acc: 76.59%
+Train Loss: 0.2768, Train Acc: 90.20%, Valid Loss: 0.8979, Valid Acc: 77.50%, Test Loss: 0.7598, Test Acc: 80.19%
+Train Loss: 0.0651, Train Acc: 98.02%, Valid Loss: 1.2006, Valid Acc: 76.05%, Test Loss: 1.2793, Test Acc: 76.71%
+Train Loss: 0.1258, Train Acc: 95.49%, Valid Loss: 0.8911, Valid Acc: 77.26%, Test Loss: 1.0868, Test Acc: 76.47%
+Final Results:
+Average Train Acc: 92.36% ± 4.44%, Average Valid Acc: 76.58% ± 0.73%, Average Test Acc: 77.53% ± 1.56%
