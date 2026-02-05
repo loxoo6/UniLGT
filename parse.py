@@ -69,3 +69,26 @@ def parser_add_main_args(parser):
                         default='./model/', help='where to save model')
     parser.add_argument('--save_result', action='store_true',
                         help='whether to save result')
+    
+    # 新增创新功能参数
+    parser.add_argument('--use_early_stopping', action='store_true',
+                        help='use early stopping to prevent overfitting')
+    parser.add_argument('--early_stopping_patience', type=int, default=50,
+                        help='patience for early stopping')
+    parser.add_argument('--early_stopping_min_delta', type=float, default=0.0,
+                        help='minimum delta for early stopping')
+    
+    parser.add_argument('--use_lr_scheduler', action='store_true',
+                        help='use learning rate scheduler')
+    parser.add_argument('--lr_scheduler', type=str, default='cosine',
+                        choices=['cosine', 'plateau', 'step', 'exponential'],
+                        help='type of learning rate scheduler')
+    
+    parser.add_argument('--use_amp', action='store_true',
+                        help='use mixed precision training (AMP)')
+    
+    parser.add_argument('--grad_clip', type=float, default=0.0,
+                        help='gradient clipping max norm (0 to disable)')
+    
+    parser.add_argument('--save_training_curves', action='store_true',
+                        help='save training curves visualization')

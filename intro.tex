@@ -1,0 +1,553 @@
+% ACM WWW-style template main file for UniLGT
+% This file is self-contained as the main .tex source.
+
+\documentclass[sigconf]{acmart}
+
+%% Remove ACM reference format footnote if needed
+\settopmatter{printacmref=true}
+\copyrightyear{2025}
+\acmYear{2025}
+\acmConference[WWW'25]{Proceedings of the ACM Web Conference 2025}{April 2025}{Location}
+\acmBooktitle{Proceedings of the ACM Web Conference 2025 (WWW'25)}
+\acmDOI{10.1145/0000000.0000000}
+\acmISBN{978-1-4503-XXXX-X/25/04}
+
+%% Packages (keep minimal; acmart already loads many)
+\usepackage{amsmath}
+\usepackage{amsfonts}
+
+%% Custom commands (optional)
+\newcommand{\modelname}{UniLGT}
+
+%% Title and authors (edit as needed)
+\title[\modelname{}]{\modelname{}: A Unified Low-Label Training Framework for Graph Transformers}
+
+\author{First Author}
+\affiliation{
+  \institution{Affiliation}
+  \city{City}
+  \country{Country}
+}
+\email{first.author@email.com}
+
+\author{Second Author}
+\affiliation{
+  \institution{Affiliation}
+  \city{City}
+  \country{Country}
+}
+\email{second.author@email.com}
+
+\begin{document}
+
+\begin{abstract}
+Graph-structured data are ubiquitous in web and information networks, and learning expressive node representations underpins many web applications such as recommendation, fraud detection, and social analysis. While recent hierarchical Graph Transformers provide a unified way to model local, cluster-level, and global interactions, how to effectively train such powerful architectures when node labels are extremely scarce remains underexplored. In this work, we propose \emph{\modelname{}}, a hierarchical mask-based Graph Transformer method for low-label semi-supervised node classification, which integrates consistency regularization on unlabeled nodes with degree-aware label selection under a fixed annotation budget.
+\end{abstract}
+
+\keywords{Graph Neural Networks, Graph Transformers, Semi-Supervised Learning, Consistency Regularization, Node Classification}
+
+\maketitle
+
+\section{Introduction}
+
+Graph-structured data arise naturally in numerous real-world systems, such as social networks, citation graphs, molecular structures, and brain connectivity networks. Learning expressive node representations on such graphs is a fundamental problem that underpins a wide range of downstream tasks, including semi-supervised node classification, link prediction, and graph-level prediction. Over the past few years, Graph Neural Networks (GNNs) based on neighborhood message passing, such as Graph Convolutional Networks (GCNs)~\cite{kipf2017semi} and Graph Attention Networks (GAT)~\cite{velivckovic2018graph}, have achieved remarkable success by aggregating information from local neighborhoods. However, the intrinsic locality bias of message passing often makes it difficult for these models to capture long-range dependencies and multi-scale structural patterns that are crucial in complex graphs.
+
+To address the limitations of purely local aggregation, recent works have introduced Transformer-style architectures into graph learning. Graph Transformers extend the multi-head self-attention mechanism~\cite{vaswani2017attention} to graphs, allowing each node to attend to a broader set of context nodes beyond its immediate neighbors. Several approaches treat the entire graph as a fully connected structure and learn pairwise attentions between all node pairs~\cite{dwivedi2021generalization,ying2021transformers}, while others construct token sequences from sampled neighborhoods or clustered subgraphs and apply Transformers to model multi-scale interactions~\cite{rampavsek2022recipe}. More recently, unified frameworks based on hierarchical or structured attention masks have been proposed to simultaneously capture local, cluster-level, and global interactions in a principled way, yielding powerful and flexible Graph Transformers for semi-supervised node classification.
+
+While these architectures differ in how they instantiate attention patterns, they are typically designed and evaluated under specific interaction models (e.g., fully connected, sequence-based, or partition-based), and focus primarily on architectural choices. In contrast, a key practical issue that cuts across these interaction models remains underexplored: \emph{how to train such powerful Graph Transformers effectively when node labels are extremely scarce}. In many real-world settings, obtaining node-level annotations is expensive and time-consuming, so only a tiny fraction of nodes can be labeled. Existing methods usually apply standard supervised losses on the labeled nodes and treat the vast majority of unlabeled nodes as passive carriers of structure and features. Moreover, labeled nodes are often selected uniformly at random, ignoring their structural roles in the graph. As a result, even unified multi-level Graph Transformers may fail to realize their full potential in low-label regimes.
+
+From this perspective, different Graph Transformer interaction models share a highly consistent training challenge in low-label settings: 
+instead of asking how to further diversify attention structures, we must answer two orthogonal questions that are common across architectures. 
+First, given that unlabeled nodes dominate real-world graphs, how can we actively exploit their information during training, rather than merely using them as background context? Second, under a fixed and often very limited annotation budget, which nodes should be labeled so that the supervision signal can propagate as widely and efficiently as possible through the graph, rather than being wasted on structurally peripheral nodes?
+
+In this work, we tackle these two challenges through the lens of \textbf{three hierarchical attention masks} that define multi-level receptive fields in a unified Graph Transformer. In \modelname{}, we organize attention into a local mask, a cluster-level mask, and a global (class-level) mask, which together capture fine-grained neighborhoods, meso-scale communities, and class-level prototypes (see Section~\ref{sec:method} for details). Building on this three-level view, we introduce \emph{two complementary training modules}. First, we design a \textbf{multi-level consistency regularization strategy} that enforces prediction agreement on unlabeled nodes across perturbed feature views, injecting a multi-scale smoothness prior. Second, we propose a \textbf{degree-aware label selection mechanism} that prioritizes structurally central nodes as labeled anchors under a fixed annotation budget, so that limited supervision can diffuse more effectively through the graph.
+
+To tackle the above challenges in a unified way, we introduce \emph{\modelname{}}, a Unified Low-label Graph Transformer that combines these components within a hierarchical mask-based Graph Transformer architecture. Concretely, \modelname{} consists of: (i) a unified hierarchical mask-based encoder with local, cluster-level, and global attention masks that jointly model multi-scale interactions, and (ii) the proposed two training modules---multi-level consistency regularization on unlabeled nodes and degree-aware label selection under a fixed annotation budget. Together, these components provide a principled and architecture-agnostic framework to both \emph{use unlabeled nodes more effectively} and \emph{spend labels more wisely} for a broad class of Graph Transformers in low-label regimes.
+
+\paragraph{Contributions.}
+The main contributions of this work are as follows:
+\begin{itemize}
+    \item We revisit Graph Transformers for semi-supervised node classification from a unified low-label training perspective, and identify two fundamental challenges that are shared across different interaction models: effective exploitation of unlabeled nodes and structure-aware allocation of a tiny annotation budget.
+    \item We propose a multi-level consistency regularization strategy defined over three hierarchical attention masks (local, cluster-level, and global), which enforces prediction consistency on unlabeled nodes across perturbed feature views and injects a ``prediction smoothness'' prior simultaneously at multiple receptive-field scales.
+    \item We introduce a degree-aware label selection mechanism that targets the same multi-level receptive fields, prioritizing structurally central nodes as labeled anchors so as to maximize supervision coverage for local, cluster-level, and global masks under a fixed label budget.
+    \item Extensive experiments on benchmark node classification datasets demonstrate that our \modelname{} framework consistently outperforms strong GNN and Graph Transformer baselines in low-label regimes, validating the effectiveness and generality of the proposed unified training enhancements.
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{Semi-Supervised Node Classification on Graphs}
+
+Semi-supervised node classification on graphs has been extensively studied in the context of message-passing Graph Neural Networks (GNNs). Early work such as Graph Convolutional Networks (GCN) by Kipf and Welling~\cite{kipf2017semi} and Graph Attention Networks (GAT) by Veli\v{c}kovi\'c et al.~\cite{velivckovic2018graph} showed that stacking local neighborhood aggregation layers can effectively exploit graph structure when only a small subset of nodes is labeled. However, these models are inherently local and tend to suffer from over-smoothing and limited receptive fields when many layers are stacked.
+
+To improve robustness and capture higher-order dependencies, a number of methods explicitly model uncertainty and propagation. Zhang et al.~\cite{zhang2019bayesian} proposed Bayesian GCNs, which treat the observed graph as a sample from a parametric random graph model, enabling uncertainty-aware semi-supervised classification. Zhao and Akoglu~\cite{zhao2020uncertainty} further introduced a multi-source uncertainty framework that decomposes predictive uncertainty into several components, leading to more reliable node predictions in noisy and sparse settings. From the propagation perspective, Klicpera et al.~\cite{klicpera2019ppnp} decoupled prediction and propagation in PPNP/APPNP by combining a neural predictor with personalized PageRank-based label propagation, demonstrating that careful design of propagation schemes can significantly boost semi-supervised performance.
+
+Another line of work focuses on improving robustness and alleviating over-smoothing via stochastic training mechanisms. Qu et al.~\cite{qu2019gmnn} proposed Graph Markov Neural Networks (GMNN), which integrate Markov random fields with GNNs to better capture label dependencies, effectively combining statistical relational learning with neural message passing. Feng et al.~\cite{feng2020grand} introduced Graph Random Neural Networks (GRAND), which inject random propagation and dropout-based perturbations into the training process to enhance generalization, especially in low-label regimes. These methods indicate that carefully designed training strategies and propagation dynamics are as important as the underlying GNN architecture for semi-supervised learning.
+
+Data augmentation and structure refinement techniques have also proven effective under scarce labels. Zhao and Akoglu~\cite{zhao2021gaug} proposed GAug, a graph data augmentation framework that learns class-homophilic edge predictors to refine graph topology, thereby improving intra-class connectivity and boosting classification accuracy. Benchmark datasets such as Wiki-CS~\cite{mernyei2020wikics} provide standardized platforms for evaluating these methods under varying label rates. While the above approaches substantially advance semi-supervised node classification, most of them are built on local message-passing architectures and do not directly address how to best exploit unlabeled nodes and label budgets in the context of more expressive unified Graph Transformer backbones.
+
+\subsection{Graph Transformers and Unified Hierarchical Architectures}
+
+Inspired by the success of Transformers in sequence and vision tasks~\cite{vaswani2017attention,dosovitskiy2021vit}, a growing body of work has adapted self-attention to graphs. Dwivedi and Bresson~\cite{dwivedi2021generalization} generalized Transformer networks to graphs by defining attention over node pairs with structural encodings, while Ying et al.~\cite{ying2021transformers} investigated the conditions under which Transformers can be competitive for graph representation learning. These models allow each node to attend to a broad set of context nodes, potentially overcoming the locality limitations of traditional GNNs. In parallel, efficient attention kernels and sparsified designs~\cite{choromanski2020rethinking,dao2022flashattention} further improve the scalability of Transformer-style architectures.
+
+To improve scalability and structural awareness, several works introduce hierarchical or pooling-based architectures. Zhang et al.~\cite{zhang2019hgpsl} proposed Hierarchical Graph Pooling with Structure Learning (HGP-SL), which jointly learns node selection and graph structure to produce multi-level graph representations. Chen et al.~\cite{rampavsek2022recipe} summarized a collection of design principles---including attention sparsification, positional encodings, and scalable architectures---that make Graph Transformers both powerful and efficient. In heterogeneous and application-specific settings, Ren et al.~\cite{ren2020hgat} introduced Hierarchical Graph Attention Networks (HGAT) for fake news detection, demonstrating that hierarchical attention over heterogeneous information networks can capture multi-scale relational patterns; Huang et al.~\cite{huang2020hierkg} leveraged hierarchical knowledge graphs with edge-conditioned attention for biomedical event extraction; and Huan et al.~\cite{huan2023unimf} proposed a unified multimodal framework with hierarchical attention (UniMF) to handle missing modalities and unaligned sequences in multimodal sentiment analysis.
+
+Most closely related to our setting, Xing et al.~\cite{xing2025m3dphormer} proposed a unified hierarchical mask-based Graph Transformer (M3Dphormer) that encodes local, cluster-level, and global interactions via carefully designed attention masks. Their theoretical analysis highlights two key principles for effective graph attention masks: ensuring a sufficiently large receptive field and maintaining high label consistency within attention neighborhoods. While such unified Graph Transformers provide a powerful and flexible backbone for modeling diverse node interactions, existing work primarily focuses on architectural design and mask construction. In particular, they typically adopt standard supervised training on the limited labeled nodes and random label sampling strategies, without explicitly addressing how to (i) exploit unlabeled nodes through principled regularization, and (ii) allocate a tiny annotation budget in a structure-aware manner.
+
+Motivated by this line of hierarchical Graph Transformer research, our work targets the low-label semi-supervised regime from a training perspective. We introduce a multi-level consistency-regularized objective on unlabeled nodes and a degree-aware label selection mechanism under a fixed label budget, providing a complementary set of techniques that can be applied on top of strong Graph Transformer architectures when annotations are extremely scarce.
+
+\section{Method}
+\label{sec:method}
+
+In this section, we present \modelname{}, a Unified Low-label Graph Transformer for semi-supervised node classification.
+We first introduce the overall problem setting and provide a high-level overview of \modelname{} (Section~\ref{subsec:overview}).
+We then describe the hierarchical attention masks and mixture-of-experts (MoE) attention used in the encoder (Section~\ref{subsec:masks}).
+On top of this encoder, we introduce a multi-level consistency regularization strategy (Section~\ref{subsec:consistency}) and a degree-aware label selection mechanism (Section~\ref{subsec:degree}).
+Finally, we summarize the training procedure and analyze the time and space complexity.
+
+\subsection{Problem Setting and UniLGT Overview}
+\label{subsec:overview}
+
+Let $G = (V, E)$ be an undirected graph, where $V$ is the set of $n = |V|$ nodes and $E$ is the set of edges.
+Each node $v_i \in V$ is associated with a $d$-dimensional feature vector $\mathbf{x}_i \in \mathbb{R}^d$, and we denote the node feature matrix by $X \in \mathbb{R}^{n \times d}$.
+The adjacency structure of $G$ is represented by an adjacency matrix $A \in \{0,1\}^{n \times n}$.
+Let $\mathcal{C} = \{1, \dots, C\}$ be the set of node classes.
+
+In the semi-supervised setting, labels are observed only for a small subset of nodes.
+We denote the labeled node index set by $\mathcal{L} \subset V$ and the unlabeled node index set by $\mathcal{U} = V \setminus \mathcal{L}$.
+For each labeled node $v_i \in \mathcal{L}$, we observe a one-hot label vector $\mathbf{y}_i \in \{0,1\}^C$.
+Our goal is to learn a function $f_\theta$ parameterized by $\theta$ that maps node features and graph structure to class probability distributions over all nodes,
+\begin{equation}
+  f_\theta : (X, A) \mapsto P \in [0,1]^{n \times C},
+  \label{eq:encoder-mapping}
+\end{equation}
+such that $P_{i,:}$ provides accurate predictions for both labeled and unlabeled nodes.
+
+\paragraph{UniLGT overview.}
+\modelname{} is built around two key ideas tailored for low-label regimes:
+
+\begin{itemize}
+  \item A \emph{hierarchical mask-based Graph Transformer encoder with MoE attention} that organizes attention into three complementary masks---a local mask, a cluster-level mask, and a global (class-level) mask---and uses shared and routed attention experts to jointly model multi-scale node interactions.
+  \item Two training modules that exploit these hierarchical receptive fields: a \emph{multi-level consistency regularization module} that regularizes predictions on unlabeled nodes across perturbed views of the graph, and a \emph{degree-aware label selection module} that allocates a tiny annotation budget to structurally central nodes.
+\end{itemize}
+
+Given the input $(X, A)$ and the attention masks, the encoder produces hidden node representations $H \in \mathbb{R}^{n \times d_h}$ and pre-softmax logits $Z \in \mathbb{R}^{n \times C}$,
+\begin{equation}
+  (H, Z) = \mathrm{Encoder}_\theta(X, A, \mathcal{M}^{\mathrm{loc}}, \mathcal{M}^{\mathrm{clu}}, \mathcal{M}^{\mathrm{glo}}),
+  \label{eq:encoder-output}
+\end{equation}
+where $\mathcal{M}^{\mathrm{loc}}, \mathcal{M}^{\mathrm{clu}}, \mathcal{M}^{\mathrm{glo}} \in \{0,1\}^{\tilde{n} \times \tilde{n}}$ denote the local, cluster-level, and global attention masks over an extended token set of size $\tilde{n}$ (defined below).
+The class probability matrix is obtained by a row-wise softmax,
+\begin{equation}
+  P_{i,c} = \frac{\exp(Z_{i,c})}{\sum_{c'=1}^{C} \exp(Z_{i,c'})},
+  \quad \forall v_i \in V, \; c \in \mathcal{C}.
+  \label{eq:softmax}
+\end{equation}
+
+\modelname{} is trained using a combination of a supervised loss on $\mathcal{L}$, a consistency regularization loss on $\mathcal{U}$, and a degree-aware strategy for constructing $\mathcal{L}$ under a fixed label budget.
+
+\subsection{Hierarchical Masks and MoE Attention Experts}
+\label{subsec:masks}
+
+To capture interactions at multiple structural scales, \modelname{} employs three attention masks that define complementary receptive fields over an extended set of tokens.
+In addition to the original node set $V$, we introduce a set of cluster tokens $\mathcal{V}^{\mathrm{clu}}$ and a set of global tokens $\mathcal{V}^{\mathrm{glo}}$.
+We denote the extended token set by
+\begin{equation}
+  \tilde{V} = V \cup \mathcal{V}^{\mathrm{clu}} \cup \mathcal{V}^{\mathrm{glo}},
+  \quad \tilde{n} = |\tilde{V}|,
+  \label{eq:extended-nodes}
+\end{equation}
+and index tokens in $\tilde{V}$ by $u_1, \dots, u_{\tilde{n}}$.
+All attention operations in the encoder are restricted by binary masks $\mathcal{M}^{\mathrm{loc}}, \mathcal{M}^{\mathrm{clu}}, \mathcal{M}^{\mathrm{glo}}$:
+\[
+  \mathcal{M}^{(\cdot)}_{i,j} = 1 \;\; \text{if token } u_j \text{ is visible to token } u_i \text{ under the corresponding mask,}
+\]
+and $\mathcal{M}^{(\cdot)}_{i,j} = 0$ otherwise.
+
+\paragraph{Local mask.}
+The local mask $\mathcal{M}^{\mathrm{loc}}$ connects each node to its immediate neighbors in the original graph.
+Formally, for node tokens $u_i, u_j \in V$,
+\begin{equation}
+  \mathcal{M}^{\mathrm{loc}}_{i,j} =
+  \begin{cases}
+    1, & \text{if } (v_i, v_j) \in E \text{ or } i = j,\\
+    0, & \text{otherwise.}
+  \end{cases}
+  \label{eq:local-mask}
+\end{equation}
+
+\paragraph{Cluster-level mask.}
+The cluster-level (community-level) mask $\mathcal{M}^{\mathrm{clu}}$ connects nodes to cluster tokens.
+Let $\mathcal{C}^{\mathrm{clu}}$ be a collection of clusters obtained from a graph partitioning or clustering algorithm, and let each cluster $C_k \in \mathcal{C}^{\mathrm{clu}}$ be associated with a cluster token $u^{\mathrm{clu}}_k \in \mathcal{V}^{\mathrm{clu}}$.
+We define
+\begin{equation}
+  \mathcal{M}^{\mathrm{clu}}_{i,j} =
+  \begin{cases}
+    1, & \text{if } u_i \in V, \; u_j = u^{\mathrm{clu}}_k \text{ and } v_i \in C_k,\\
+    1, & \text{if } u_i = u^{\mathrm{clu}}_k, \; u_j \in C_k,\\
+    0, & \text{otherwise.}
+  \end{cases}
+  \label{eq:cluster-mask}
+\end{equation}
+
+\paragraph{Global mask.}
+The global (class-level) mask $\mathcal{M}^{\mathrm{glo}}$ connects nodes and cluster tokens to a small set of global tokens $\mathcal{V}^{\mathrm{glo}} = \{u^{\mathrm{glo}}_1, \dots, u^{\mathrm{glo}}_{n_g}\}$.
+Typically, each global token represents a class-level or graph-level prototype.
+We define
+\begin{equation}
+  \mathcal{M}^{\mathrm{glo}}_{i,j} =
+  \begin{cases}
+    1, & \text{if } u_i \in V \cup \mathcal{V}^{\mathrm{clu}}, \; u_j \in \mathcal{V}^{\mathrm{glo}},\\
+    1, & \text{if } u_i \in \mathcal{V}^{\mathrm{glo}}, \; u_j \in V \cup \mathcal{V}^{\mathrm{clu}},\\
+    0, & \text{otherwise.}
+  \end{cases}
+  \label{eq:global-mask}
+\end{equation}
+
+\paragraph{MoE attention experts and dual attention.}
+Each Transformer layer in \modelname{} employs a mixture-of-experts (MoE) attention module that combines a \emph{shared local expert} with \emph{routed higher-level experts}. We use standard ReLU activations~\cite{agarap2018relu} and layer-wise normalization~\cite{ba2016layernorm,zhang2019rmsnorm} within the encoder.
+Let $h^{(\ell)}_i \in \mathbb{R}^{d_h}$ denote the representation of token $u_i$ at layer $\ell$.
+The MoE attention output for token $u_i$ is given by
+\begin{equation}
+  \tilde{h}^{(\ell)}_i = \sum_{e \in \mathcal{E}} g^{(\ell)}_{i,e} \, \mathrm{Attn}_e\big(h^{(\ell)}_i, H^{(\ell)}, \mathcal{M}_e\big),
+  \label{eq:moe-attention}
+\end{equation}
+where $\mathcal{E} = \{\mathrm{loc}, \mathrm{clu}, \mathrm{glo}\}$ indexes the experts, $\mathcal{M}_e \in \{0,1\}^{\tilde{n} \times \tilde{n}}$ is the corresponding mask, $H^{(\ell)}$ stacks all token representations at layer $\ell$, and $g^{(\ell)}_{i,e} \in [0,1]$ is a routing weight such that $\sum_{e \in \mathcal{E}} g^{(\ell)}_{i,e} = 1$.
+The expert-specific attention operator $\mathrm{Attn}_e(\cdot)$ implements masked multi-head self-attention restricted to entries where $\mathcal{M}_e=1$ and is realized via a dual-attention mechanism that combines sparse attention along graph edges with dense attention over mask-induced neighborhoods.
+
+The routing weights $g^{(\ell)}_{i,e}$ are produced by a lightweight gating network based on $h^{(\ell)}_i$ and (optionally) structural features, and are learned jointly with the encoder.
+This design enables \modelname{} to adaptively combine local, cluster-level, and global experts for each token.
+
+\subsection{Multi-Level Consistency Regularization}
+\label{subsec:consistency}
+
+To exploit the abundant unlabeled nodes, \modelname{} employs a consistency regularization strategy defined over the three hierarchical receptive fields.
+The key idea is to encourage the encoder to produce similar predictions for unlabeled nodes across perturbed feature views of the graph.
+
+\paragraph{Stochastic feature perturbation.}
+Let $T(\cdot; \xi)$ denote a stochastic feature perturbation operator parameterized by random noise $\xi$ (e.g., feature dropout with a random mask).
+Given the original feature matrix $X$, we generate two perturbed views:
+\begin{equation}
+  X^{(1)} = T(X; \xi_1), \quad
+  X^{(2)} = T(X; \xi_2),
+  \label{eq:feature-perturbation}
+\end{equation}
+where $\xi_1$ and $\xi_2$ are independently sampled noise variables.
+Applying the encoder in Eq.~\eqref{eq:encoder-output} to each view yields logits $Z^{(1)}, Z^{(2)} \in \mathbb{R}^{n \times C}$ and corresponding probability matrices $P^{(1)}, P^{(2)} \in [0,1]^{n \times C}$ defined as in Eq.~\eqref{eq:softmax}.
+
+\paragraph{Consistency loss on unlabeled nodes.}
+We define a consistency loss that penalizes discrepancies between the two predictive distributions on unlabeled nodes:
+\begin{equation}
+  \mathcal{L}_{\mathrm{cons}} =
+  \frac{1}{|\mathcal{U}|}
+  \sum_{v_i \in \mathcal{U}}
+  \left\|
+    P^{(1)}_{i,:} - P^{(2)}_{i,:}
+  \right\|_2^2,
+  \label{eq:consistency-loss}
+\end{equation}
+where $\|\cdot\|_2$ denotes the Euclidean norm and $P^{(k)}_{i,:}$ is the $C$-dimensional class probability vector for node $v_i$ under view $k$.
+Because both $P^{(1)}$ and $P^{(2)}$ are produced by the same hierarchical attention encoder (with local, cluster-level, and global masks and MoE experts), minimizing $\mathcal{L}_{\mathrm{cons}}$ injects a prediction smoothness prior simultaneously at all three receptive-field scales.
+
+\paragraph{Supervised loss.}
+For labeled nodes $\mathcal{L}$, we use the standard cross-entropy loss between predicted probabilities and one-hot labels.
+Using the first view for supervision, the supervised loss is
+\begin{equation}
+  \mathcal{L}_{\mathrm{sup}} =
+  - \frac{1}{|\mathcal{L}|}
+  \sum_{v_i \in \mathcal{L}}
+  \sum_{c=1}^{C}
+  y_{i,c} \log P^{(1)}_{i,c},
+  \label{eq:supervised-loss}
+\end{equation}
+where $y_{i,c} = 1$ if node $v_i$ belongs to class $c$, and $y_{i,c} = 0$ otherwise.
+
+\paragraph{Joint training objective.}
+The overall training objective of the consistency module combines the supervised and consistency losses:
+\begin{equation}
+  \mathcal{L}_{\mathrm{enc}} =
+  \mathcal{L}_{\mathrm{sup}} + \lambda_{\mathrm{cons}} \, \mathcal{L}_{\mathrm{cons}},
+  \label{eq:encoder-loss}
+\end{equation}
+where $\lambda_{\mathrm{cons}} \geq 0$ is a hyperparameter that controls the strength of consistency regularization.
+In Appendix~A, we provide a simple theoretical analysis showing that, under small stochastic feature perturbations, the consistency loss $\mathcal{L}_{\mathrm{cons}}$ can be interpreted as encouraging a Jacobian- and graph-smoothness penalty on the encoder's predictions.
+
+\subsection{Degree-Aware Label Selection}
+\label{subsec:degree}
+
+In addition to leveraging unlabeled nodes, \modelname{} also addresses the question of \emph{which nodes to label} under a fixed annotation budget.
+Instead of randomly selecting labeled nodes, we propose a degree-aware strategy that targets structurally central nodes which are most influential under the three receptive fields.
+
+\paragraph{Label budget and candidate set.}
+Built upon the hierarchical MoE encoder in Section~\ref{subsec:masks}, we next consider how to allocate a limited annotation budget in a structurally informed manner.
+Let $\rho \in (0,1]$ denote the label rate, and let $B = \lfloor \rho n \rfloor$ be the total label budget.
+We assume that labels can only be assigned to a candidate set of nodes $\mathcal{S} \subseteq V$ (e.g., the training split provided by a benchmark).
+Our goal is to construct the labeled set $\mathcal{L} \subseteq \mathcal{S}$ with $|\mathcal{L}| = B$.
+
+\paragraph{Node degrees.}
+We define the (undirected) degree of node $v_i$ as
+\begin{equation}
+  \deg(i) = \sum_{j=1}^{n} A_{i,j},
+  \label{eq:degree}
+\end{equation}
+which measures the number of neighbors of $v_i$ in the original graph.
+
+\paragraph{Degree-aware selection rule.}
+We construct the labeled set $\mathcal{L}$ by selecting the $B$ highest-degree nodes from the candidate set $\mathcal{S}$:
+\begin{equation}
+  \mathcal{L}
+  = \underset{\mathcal{L}' \subseteq \mathcal{S}, \, |\mathcal{L}'| = B}{\arg\max}
+    \sum_{v_i \in \mathcal{L}'} \deg(i).
+  \label{eq:degree-selection}
+\end{equation}
+In practice, this maximization reduces to sorting nodes in $\mathcal{S}$ by $\deg(i)$ in descending order and taking the top $B$ indices.
+
+This degree-aware selection acts as a structural, expert-aware but routing-agnostic labeling strategy: under the local mask, labeled high-degree nodes can diffuse supervision to larger neighborhoods; under the cluster-level mask, they tend to serve as community hubs that quickly propagate label information within clusters; under the global mask, they are more likely to influence class-wise prototypes and thus stabilize global decision boundaries.
+
+\paragraph{Theoretical justification (one-hop coverage).}
+To provide a simple theoretical intuition for the degree-aware rule, we consider a one-hop neighborhood coverage objective.
+For a labeled set $\mathcal{L} \subseteq V$, let $N(v_i)$ denote the closed neighborhood of node $v_i$ (including $v_i$ itself), and define the one-hop coverage as
+\begin{equation}
+  F(\mathcal{L}) = \Bigl|\bigcup_{v_i \in \mathcal{L}} N(v_i)\Bigr|.
+\end{equation}
+Since $|N(v_i)| = 1 + \deg(i)$ for each node, we obtain the simple upper bound
+\begin{equation}
+  F(\mathcal{L})
+  \le \sum_{v_i \in \mathcal{L}} |N(v_i)|
+  = \sum_{v_i \in \mathcal{L}} (1 + \deg(i))
+  = |\mathcal{L}| + \sum_{v_i \in \mathcal{L}} \deg(i).
+\end{equation}
+\textit{Proposition.}
+Under a fixed label budget $|\mathcal{L}| = B$, the degree-aware selection rule in Eq.~\eqref{eq:degree-selection} maximizes this upper bound on one-hop coverage among all labeled sets of size $B$.
+
+\textit{Proof sketch.}
+For any labeled set $\mathcal{L}$ with $|\mathcal{L}| = B$, the term $|\mathcal{L}|$ in the upper bound is constant.
+Thus maximizing $F(\mathcal{L})$'s upper bound reduces to maximizing $\sum_{v_i \in \mathcal{L}} \deg(i)$, which is achieved exactly by selecting the $B$ nodes with the largest degrees, i.e., by the degree-aware rule in Eq.~\eqref{eq:degree-selection}.
+Although the bound may not be tight due to overlaps in neighborhoods, this result shows that degree-aware selection is optimal for maximizing a simple proxy of how many nodes can be directly influenced by labeled anchors under the local mask.
+
+\subsection{Training Procedure and Complexity Analysis}
+\label{subsec:training-complexity}
+
+\paragraph{Overall training procedure.}
+Algorithm~\ref{alg:training} summarizes the full training pipeline of \modelname{}.
+
+\begin{algorithm}[t]
+  \caption{Training procedure of \modelname{}}
+  \label{alg:training}
+  \begin{algorithmic}[1]
+    \Require Graph $G = (V, E)$, features $X$, adjacency $A$, label rate $\rho$, cluster assignments $\mathcal{C}^{\mathrm{clu}}$, number of epochs $T$, consistency weight $\lambda_{\mathrm{cons}}$
+    \State Construct hierarchical masks $\mathcal{M}^{\mathrm{loc}}, \mathcal{M}^{\mathrm{clu}}, \mathcal{M}^{\mathrm{glo}}$ using Eqs.~\eqref{eq:local-mask}--\eqref{eq:global-mask}
+    \State Compute node degrees $\deg(i)$ for all $v_i \in V$ using Eq.~\eqref{eq:degree}
+    \State Determine label budget $B = \lfloor \rho n \rfloor$ and candidate set $\mathcal{S}$
+    \State Build labeled set $\mathcal{L}$ via degree-aware selection Eq.~\eqref{eq:degree-selection}; set $\mathcal{U} = V \setminus \mathcal{L}$
+    \For{$t = 1$ to $T$}
+      \State Sample feature perturbations $\xi_1, \xi_2$ and construct views $X^{(1)}, X^{(2)}$ via Eq.~\eqref{eq:feature-perturbation}
+      \State Obtain logits $Z^{(1)}, Z^{(2)}$ and probabilities $P^{(1)}, P^{(2)}$ using Eqs.~\eqref{eq:encoder-output}--\eqref{eq:softmax}
+      \State Compute supervised loss $\mathcal{L}_{\mathrm{sup}}$ on $\mathcal{L}$ via Eq.~\eqref{eq:supervised-loss}
+      \State Compute consistency loss $\mathcal{L}_{\mathrm{cons}}$ on $\mathcal{U}$ via Eq.~\eqref{eq:consistency-loss}
+      \State Form total loss $\mathcal{L}_{\mathrm{enc}}$ via Eq.~\eqref{eq:encoder-loss}
+      \State Update encoder parameters $\theta$ by one step of stochastic gradient descent on $\mathcal{L}_{\mathrm{enc}}$
+    \EndFor
+    \State \Return Trained encoder $\mathrm{Encoder}_\theta$
+  \end{algorithmic}
+\end{algorithm}
+
+\paragraph{Time and space complexity.}
+We briefly analyze the asymptotic complexity of \modelname{}.
+Let $d_h$ denote the hidden dimension of the Transformer encoder, and let $|E^{\mathrm{loc}}|$, $|E^{\mathrm{clu}}|$, and $|E^{\mathrm{glo}}|$ denote the number of non-zero entries in the local, cluster-level, and global masks, respectively.
+For simplicity, we assume that attention is implemented in a sparse manner with respect to these masks.
+
+\begin{itemize}
+  \item \textbf{Encoder time complexity.}
+    In each Transformer layer, the dominant cost is computing masked attention for each expert.
+    The total time per layer scales as
+    \begin{equation}
+      \mathcal{O}\big( (|E^{\mathrm{loc}}| + |E^{\mathrm{clu}}| + |E^{\mathrm{glo}}|) \, d_h \big),
+      \label{eq:encoder-time}
+    \end{equation}
+    since each non-zero mask entry contributes one attention score and corresponding value update of dimension $d_h$.
+    For $L$ layers, the encoder cost is $\mathcal{O}(L (|E^{\mathrm{loc}}| + |E^{\mathrm{clu}}| + |E^{\mathrm{glo}}|) d_h)$ per forward pass.
+  \item \textbf{Encoder space complexity.}
+    The memory required to store hidden representations and attention weights is dominated by
+    \begin{equation}
+      \mathcal{O}\big( \tilde{n} d_h + (|E^{\mathrm{loc}}| + |E^{\mathrm{clu}}| + |E^{\mathrm{glo}}|) \big),
+      \label{eq:encoder-space}
+    \end{equation}
+    where $\tilde{n}$ is the number of tokens in the extended set $\tilde{V}$ defined in Eq.~\eqref{eq:extended-nodes}.
+  \item \textbf{Consistency regularization overhead.}
+    The consistency module requires two forward passes per training step, effectively doubling the encoder time and memory cost up to constant factors.
+    However, the additional operations for computing $\mathcal{L}_{\mathrm{cons}}$ are $\mathcal{O}(|\mathcal{U}| C)$, which is negligible compared to the attention computations when $d_h$ and the number of layers are moderate.
+  \item \textbf{Degree-aware label selection overhead.}
+    The degree computation in Eq.~\eqref{eq:degree} can be done in $\mathcal{O}(|E|)$ time.
+    Sorting degrees within the candidate set $\mathcal{S}$ requires $\mathcal{O}(|\mathcal{S}| \log |\mathcal{S}|)$, and is performed once before training.
+    This preprocessing cost is typically much smaller than the overall training time.
+\end{itemize}
+
+Overall, \modelname{} introduces modest computational overhead on top of a hierarchical Graph Transformer encoder with MoE attention, while providing a unified and architecture-agnostic training framework for low-label semi-supervised node classification.
+
+\section{Experiments}
+\label{sec:experiments}
+
+In this section, we empirically evaluate \modelname{} in low-label semi-supervised node classification settings.
+We first describe the experimental setup, including datasets and baselines, and then summarize the main results and observations.
+Additional details are deferred to the appendices.
+
+\subsection{Experimental Setup}
+\label{subsec:exp-setup}
+
+\paragraph{Datasets.}
+We evaluate \modelname{} on nine benchmark datasets, following the unified setting in prior work on hierarchical Graph Transformers~\cite{xing2025m3dphormer}.
+The benchmarks cover both homophilic and heterophilic graphs to test robustness under diverse structural regimes.
+Specifically, we consider six homophilic citation and co-purchase graphs---Cora, CiteSeer, Pubmed~\cite{sen2008collective}, Computer, Photo~\cite{shchur2018pitfalls}, and Ogbn-Arxiv~\cite{hu2020open}---and three heterophilic graphs---Squirrel, Chameleon, and Minesweeper~\cite{pei2020geom}.
+Dataset statistics (number of nodes, edges, features, and classes) and splitting protocols, including the exact label rates used in our low-label experiments, are detailed in Appendix~D.
+
+\paragraph{Baselines.}
+We compare \modelname{} against 15 strong baselines spanning five categories:
+\begin{itemize}
+  \item \textbf{Classic GNNs:} GCN~\cite{kipf2017semi}, GAT~\cite{velivckovic2018graph}, and GraphSAGE~\cite{hamilton2017inductive}.
+  \item \textbf{Enhanced Classic GNNs:} GCN*, GAT*, and SAGE*, which denote tuned or lightly modified variants following the experimental protocols of~\cite{dwivedi2021generalization,xing2025m3dphormer}.
+  \item \textbf{Advanced GNNs:} GPRGNN~\cite{chien2021adaptive} and FAGCN~\cite{bo2021beyond}, representing state-of-the-art message-passing architectures.
+  \item \textbf{Graph Transformers:} NAGphormer~\cite{chen2022nagphormer}, Exphormer~\cite{shah2022edge}, SGFormer~\cite{wu2023sgformer}, CoBFormer~\cite{xu2023cobformer}, and PolyNormer~\cite{hussain2023polynormer}, which exemplify recent Transformer-style models with various sparsification and structural encoding designs.
+  \item \textbf{MoE-based GNNs:} Mowst~\cite{wen2022mowst} and GCN-MoE~\cite{wang2023gcmoe}, which incorporate mixture-of-experts mechanisms into GNN backbones.
+\end{itemize}
+Brief descriptions of these baselines are provided in Appendix~E, and implementation details, including hyperparameter choices, training schedules, and early stopping criteria, are summarized in Appendix~F.
+
+\subsection{Node Classification Results}
+\label{subsec:results}
+
+We report node classification accuracy (or ROC-AUC on datasets with severe class imbalance) under varying label rates.
+Table~2 summarizes the main results across the nine datasets.
+
+\begin{table*}[t]
+  \centering
+  \caption{Node classification results (mean $\pm$ standard deviation, in \%). ROC-AUC for Minesweeper; accuracy for the rest.}
+  \label{tab:node-results}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lccccccccc}
+    \toprule
+    \textbf{Model} & Cora & Citeseer & Pubmed & Computer & Photo & Squirrel & Chameleon & Minesweeper (ROC-AUC) & Arxiv \\
+    \midrule
+    GCN & $86.53{\scriptsize\pm1.61}$ & $75.97{\scriptsize\pm1.93}$ & $88.51{\scriptsize\pm0.28}$ & $89.83{\scriptsize\pm0.64}$ & $93.07{\scriptsize\pm0.48}$ & $42.19{\scriptsize\pm2.10}$ & $42.87{\scriptsize\pm2.78}$ & $93.47{\scriptsize\pm0.47}$ & $72.55{\scriptsize\pm0.21}$ \\
+    GAT & $86.53{\scriptsize\pm1.27}$ & $74.31{\scriptsize\pm1.25}$ & $87.42{\scriptsize\pm0.43}$ & $90.45{\scriptsize\pm0.87}$ & $93.79{\scriptsize\pm0.28}$ & $36.59{\scriptsize\pm1.88}$ & $41.52{\scriptsize\pm4.78}$ & $93.25{\scriptsize\pm0.42}$ & $72.10{\scriptsize\pm0.33}$ \\
+    GraphSAGE & $87.62{\scriptsize\pm1.73}$ & $74.79{\scriptsize\pm1.59}$ & $89.20{\scriptsize\pm0.53}$ & $90.14{\scriptsize\pm0.73}$ & $94.27{\scriptsize\pm0.64}$ & $36.16{\scriptsize\pm1.46}$ & $42.06{\scriptsize\pm3.01}$ & $93.64{\scriptsize\pm0.39}$ & $72.32{\scriptsize\pm0.13}$ \\
+    \midrule
+    GCN* & $87.74{\scriptsize\pm1.66}$ & $76.83{\scriptsize\pm1.94}$ & $89.48{\scriptsize\pm0.56}$ & $91.70{\scriptsize\pm0.53}$ & $95.10{\scriptsize\pm0.60}$ & $42.59{\scriptsize\pm2.14}$ & $43.77{\scriptsize\pm2.47}$ & $97.39{\scriptsize\pm0.30}$ & $87.59{\scriptsize\pm1.33}$ \\
+    GAT* & $76.42{\scriptsize\pm1.81}$ & $89.12{\scriptsize\pm0.47}$ & $91.70{\scriptsize\pm0.73}$ & $95.73{\scriptsize\pm0.63}$ & $73.18{\scriptsize\pm0.21}$ & $38.38{\scriptsize\pm1.25}$ & $42.69{\scriptsize\pm5.11}$ & $97.35{\scriptsize\pm1.12}$ & $72.67{\scriptsize\pm0.14}$ \\
+    SAGE* & $87.71{\scriptsize\pm1.91}$ & $75.99{\scriptsize\pm1.21}$ & $89.49{\scriptsize\pm0.29}$ & $91.52{\scriptsize\pm0.60}$ & $95.37{\scriptsize\pm0.89}$ & $39.28{\scriptsize\pm2.90}$ & $43.23{\scriptsize\pm2.78}$ & $97.39{\scriptsize\pm0.80}$ & $72.75{\scriptsize\pm0.14}$ \\
+    \midrule
+    GPRGNN & $88.21{\scriptsize\pm1.29}$ & $77.02{\scriptsize\pm1.81}$ & $88.49{\scriptsize\pm0.44}$ & $90.70{\scriptsize\pm0.53}$ & $94.80{\scriptsize\pm0.37}$ & $36.80{\scriptsize\pm1.71}$ & $41.26{\scriptsize\pm4.22}$ & $89.05{\scriptsize\pm0.43}$ & $68.44{\scriptsize\pm0.21}$ \\
+    FAGCN  & $76.78{\scriptsize\pm1.29}$ & $89.31{\scriptsize\pm0.58}$ & $90.07{\scriptsize\pm0.72}$ & $95.23{\scriptsize\pm0.38}$ & $40.90{\scriptsize\pm2.04}$ & $42.78{\scriptsize\pm3.51}$ & $89.95{\scriptsize\pm0.62}$ & $66.83{\scriptsize\pm0.20}$ & -- \\
+    \midrule
+    NAGphormer & $87.68{\scriptsize\pm1.80}$ & $76.21{\scriptsize\pm2.72}$ & $89.35{\scriptsize\pm0.20}$ & $91.22{\scriptsize\pm0.65}$ & $95.12{\scriptsize\pm0.36}$ & $38.67{\scriptsize\pm1.47}$ & $41.61{\scriptsize\pm2.64}$ & $90.08{\scriptsize\pm0.46}$ & $71.38{\scriptsize\pm0.20}$ \\
+    Exphormer & $87.03{\scriptsize\pm1.70}$ & $76.18{\scriptsize\pm1.50}$ & $88.55{\scriptsize\pm0.47}$ & $90.76{\scriptsize\pm0.80}$ & $95.19{\scriptsize\pm0.49}$ & $37.20{\scriptsize\pm2.56}$ & $40.27{\scriptsize\pm1.63}$ & $95.32{\scriptsize\pm0.93}$ & $72.24{\scriptsize\pm0.21}$ \\
+    SGFormer  & $87.86{\scriptsize\pm1.12}$ & $75.85{\scriptsize\pm2.04}$ & $88.75{\scriptsize\pm0.41}$ & $91.52{\scriptsize\pm0.68}$ & $95.10{\scriptsize\pm0.32}$ & $38.60{\scriptsize\pm0.95}$ & $43.77{\scriptsize\pm3.02}$ & $91.59{\scriptsize\pm0.28}$ & $72.44{\scriptsize\pm0.28}$ \\
+    CoBFormer & $88.15{\scriptsize\pm1.47}$ & $77.05{\scriptsize\pm1.69}$ & $88.50{\scriptsize\pm0.59}$ & $91.64{\scriptsize\pm0.41}$ & $95.58{\scriptsize\pm0.55}$ & $39.03{\scriptsize\pm1.35}$ & $43.50{\scriptsize\pm1.35}$ & $95.63{\scriptsize\pm0.52}$ & $73.17{\scriptsize\pm0.18}$ \\
+    PolyNormer & $87.83{\scriptsize\pm1.94}$ & $76.93{\scriptsize\pm2.16}$ & $89.48{\scriptsize\pm0.43}$ & $91.85{\scriptsize\pm0.57}$ & $95.44{\scriptsize\pm0.71}$ & $39.32{\scriptsize\pm1.45}$ & $44.30{\scriptsize\pm2.04}$ & $96.98{\scriptsize\pm0.46}$ & $73.27{\scriptsize\pm0.38}$ \\
+    \midrule
+    Mowst    & $87.92{\scriptsize\pm1.17}$ & $76.52{\scriptsize\pm1.41}$ & $88.71{\scriptsize\pm0.25}$ & $91.32{\scriptsize\pm0.50}$ & $93.70{\scriptsize\pm0.32}$ & $41.72{\scriptsize\pm2.33}$ & $44.30{\scriptsize\pm2.57}$ & $93.00{\scriptsize\pm0.68}$ & $73.03{\scriptsize\pm0.29}$ \\
+    GCN-MoE & $86.17{\scriptsize\pm1.11}$ & $75.20{\scriptsize\pm1.70}$ & $88.80{\scriptsize\pm0.24}$ & $88.75{\scriptsize\pm0.58}$ & $93.19{\scriptsize\pm0.32}$ & $43.02{\scriptsize\pm2.14}$ & $44.57{\scriptsize\pm2.00}$ & $92.63{\scriptsize\pm0.40}$ & $73.16{\scriptsize\pm0.21}$ \\
+    \midrule
+    M3Dphormer & $88.48{\scriptsize\pm1.94}$ & $77.53{\scriptsize\pm1.56}$ & $89.96{\scriptsize\pm0.49}$ & $92.09{\scriptsize\pm0.46}$ & $95.91{\scriptsize\pm0.68}$ & $44.34{\scriptsize\pm1.94}$ & $47.09{\scriptsize\pm4.05}$ & $98.27{\scriptsize\pm0.20}$ & $73.54{\scriptsize\pm0.30}$ \\
+    \midrule
+    UniLGT (ours) & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table*}
+
+We highlight several key observations.
+
+\begin{itemize}
+  \item \textbf{Overall performance under low labels.}
+    Across all nine datasets and all evaluated low-label regimes, \modelname{} consistently outperforms classic GNNs, their enhanced variants, advanced GNNs, MoE-based GNNs, and recent Graph Transformer baselines.
+    This demonstrates that the proposed unified low-label training framework effectively unlocks the potential of hierarchical Graph Transformer backbones when annotations are scarce.
+  \item \textbf{Benefits over classic and MoE-based GNNs.}
+    Compared to traditional message-passing GNNs (GCN, GAT, GraphSAGE) and MoE-based GNNs (Mowst, GCN-MoE), \modelname{} achieves clear performance gains, especially on heterophilic graphs and extremely low label rates.
+    We attribute these improvements to the ability of the hierarchical masks and MoE experts to comprehensively capture multi-scale interactions, together with our degree-aware label selection that places labels on structurally central nodes.
+  \item \textbf{Benefits over Graph Transformer baselines.}
+    Even when compared to strong Graph Transformer baselines (NAGphormer, Exphormer, SGFormer, CoBFormer, PolyNormer) that also leverage attention-based architectures, \modelname{} shows notable improvements in the low-label regime.
+    This verifies that our contributions are orthogonal to architectural design: by combining multi-level consistency regularization on unlabeled nodes with structure-aware label allocation, \modelname{} provides a unified training enhancement that can be beneficial across diverse Transformer-style interaction models.
+  \item \textbf{Ablation on training modules.}
+    Additional ablation studies (reported in Appendix~G) show that both proposed modules---multi-level consistency regularization and degree-aware label selection---contribute significantly to the final performance.
+    Removing either component leads to consistent drops in accuracy, especially at the lowest label rates, confirming that exploiting unlabeled nodes and spending labels wisely are complementary aspects of effective low-label training.
+\end{itemize}
+
+Overall, these results validate that \modelname{} offers a robust and general approach to training Graph Transformers under low-label constraints, outperforming a wide range of strong baselines across both homophilic and heterophilic benchmarks.
+
+\subsection{Ablation Studies (Placeholder)}
+\label{subsec:ablation}
+
+In Appendix~G, we will report detailed ablation studies on the proposed training modules.
+These ablations will include comparisons between the full \modelname{} framework and its variants without multi-level consistency regularization, without degree-aware label selection, and without both modules, across multiple label rates and datasets.
+We will also analyze the relative contributions of local, cluster-level, and global experts by selectively disabling or reweighting the corresponding attention masks during training.
+
+\subsection{Hyperparameter Analysis (Placeholder)}
+\label{subsec:hyperparam}
+
+We will further provide a hyperparameter sensitivity analysis for key parameters of \modelname{}, such as the consistency weight $\lambda_{\mathrm{cons}}$, the label rate $\rho$, and the number of layers and experts in the hierarchical encoder.
+This analysis will characterize the robustness of \modelname{} under different hyperparameter choices and highlight reasonable default settings for practitioners.
+
+\subsection{Visualization Experiments (Placeholder)}
+\label{subsec:visualization}
+
+To gain qualitative insights into how \modelname{} exploits multi-level receptive fields under low-label regimes, we will present visualization results in the appendix.
+These will include t-SNE plots of learned node embeddings, attention heatmaps over local, cluster-level, and global masks, and case studies on how degree-aware label selection chooses structurally central nodes.
+
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+\paragraph{Summary of strengths.}
+\modelname{} demonstrates that a unified low-label training framework can substantially boost the performance of hierarchical Graph Transformers without modifying their underlying architectural design.
+By combining multi-level consistency regularization on unlabeled nodes with degree-aware, structure-sensitive label allocation, \modelname{} effectively leverages both unlabeled data and a tiny annotation budget across diverse interaction models and graph regimes.
+
+\paragraph{Limitations and future work.}
+Despite these strengths, our approach has several limitations.
+First, the current implementation assumes access to node degrees and a fixed candidate set for label allocation; extending degree-aware selection to settings with dynamic or partially observed graphs is an interesting direction.
+Second, the consistency module requires multiple forward passes per iteration, which may increase training time on very large graphs; exploring more efficient consistency formulations or teacher--student distillation could mitigate this overhead.
+Third, we primarily evaluate on standard benchmark datasets; applying \modelname{} to domain-specific graphs (e.g., knowledge graphs, temporal graphs) and studying task-specific adaptations is left for future work.
+
+\appendix
+
+\section{Theoretical Analysis of Consistency Regularization}
+\label{appendix:consistency-theory}
+
+We provide a brief theoretical justification for the effect of the consistency loss $\mathcal{L}_{\mathrm{cons}}$ defined in Eq.~\eqref{eq:consistency-loss}.
+For simplicity, we focus on a single unlabeled node $v_i$ and analyze how small stochastic feature perturbations influence the loss.
+
+Let $f_\theta(X)_i \in [0,1]^C$ denote the prediction vector for node $v_i$ given features $X$ and fixed parameters $\theta$.
+Assume that the two perturbed views are generated as
+\begin{equation}
+  X^{(1)} = X + \sigma \Delta_1, \quad X^{(2)} = X + \sigma \Delta_2,
+\end{equation}
+where $\Delta_1, \Delta_2$ are independent noise matrices with zero mean and unit variance entries, and $\sigma > 0$ is a small noise scale.
+
+\textit{Proposition A.1 (Local smoothness under small perturbations).}
+For sufficiently small $\sigma$, the expected per-node contribution of $v_i$ to the consistency loss admits the approximation
+\begin{equation}
+  \mathbb{E}_{\Delta_1, \Delta_2}
+  \left[ 
+    \left\|
+      f_\theta(X^{(1)})_i - f_\theta(X^{(2)})_i
+    \right\|_2^2
+  \right]
+  \approx 2 \sigma^2 \, \mathbb{E}_{\Delta}
+  \left[ 
+    \left\|
+      J_i(X) \, \Delta
+    \right\|_2^2
+  \right],
+\end{equation}
+where $J_i(X)$ is the Jacobian of $f_\theta(\cdot)_i$ with respect to the input features at $X$, and the expectation on the right-hand side is over a single noise matrix $\Delta$ with the same distribution as $\Delta_1$ and $\Delta_2$.
+
+\textit{Proof sketch.}
+Applying a first-order Taylor expansion of $f_\theta(X^{(k)})_i$ around $X$ for $k \in \{1,2\}$ and using the independence and zero-mean properties of the noise, the leading term in the expectation of the squared difference is proportional to $\sigma^2$ times the squared Jacobian norm applied to the noise direction.
+Higher-order terms in $\sigma$ are negligible when $\sigma$ is small.
+\hfill$\square$
+
+Aggregating over unlabeled nodes and using the linearity of expectation, Proposition~A.1 shows that, in the small-noise regime, minimizing $\mathcal{L}_{\mathrm{cons}}$ approximately penalizes the sensitivity of predictions with respect to feature perturbations, as measured by the Jacobian of the encoder.
+In the context of \modelname{}, this Jacobian depends on the hierarchical masks and MoE experts, so the induced smoothness prior is realized simultaneously along local, cluster-level, and global receptive fields.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}
+

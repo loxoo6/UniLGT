@@ -1,0 +1,6 @@
+models/
+results/
+logs/
+__pycache__/
+*.pth
+*.ckpt

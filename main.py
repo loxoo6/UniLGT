@@ -11,6 +11,28 @@ from data import load_dataset
 from utils import eval_acc, eval_rocauc, load_splits, augment_graph, modify_globalMask
 from evaluate import *
 from parse import parse_model, parser_add_main_args
+from training_utils import EarlyStopping, LearningRateScheduler, MixedPrecisionTrainer, clip_gradients, TrainingMonitor
+try:
+    from visualization import TensorBoardLogger, plot_training_curves
+    VISUALIZATION_AVAILABLE = True
+except ImportError as e:
+    print(f"Warning: Visualization features not available: {e}")
+    VISUALIZATION_AVAILABLE = False
+    # 创建占位类
+    class TensorBoardLogger:
+        def __init__(self, *args, **kwargs):
+            self.enabled = False
+        def start_run(self, *args, **kwargs):
+            return None
+        def log_scalar(self, *args, **kwargs):
+            pass
+        def log_scalars(self, *args, **kwargs):
+            pass
+        def close(self):
+            pass
+    
+    def plot_training_curves(*args, **kwargs):
+        print("Warning: plot_training_curves not available. Install matplotlib to enable.")
 import os.path as osp
 import os
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -26,6 +48,12 @@ def fix_seed(seed=110):
     torch.backends.cudnn.benchmark = False
 
 def run_semi(args):
+    # 初始化TensorBoard日志记录器（如果可用）
+    if VISUALIZATION_AVAILABLE:
+        tb_logger = TensorBoardLogger(log_dir='runs', experiment_name=f'M3Dphormer_{args.dataset}')
+    else:
+        tb_logger = TensorBoardLogger()
+    
     for run in range(args.runs):
         
         fix_seed(args.seed + run)
@@ -42,6 +70,30 @@ def run_semi(args):
         model.reset_parameters()
         optimizer = torch.optim.Adam([{"params": model.parameters()}], weight_decay=args.wd, lr=args.lr)
         
+        # 初始化增强训练工具
+        early_stopping = EarlyStopping(
+            patience=getattr(args, 'early_stopping_patience', 50),
+            min_delta=getattr(args, 'early_stopping_min_delta', 0.0),
+            mode='max',
+            restore_best=True
+        ) if getattr(args, 'use_early_stopping', False) else None
+        
+        lr_scheduler = LearningRateScheduler(
+            optimizer,
+            scheduler_type=getattr(args, 'lr_scheduler', 'cosine'),
+            T_max=args.epochs,
+            eta_min=1e-6
+        ) if getattr(args, 'use_lr_scheduler', False) else None
+        
+        amp_trainer = MixedPrecisionTrainer(
+            enabled=getattr(args, 'use_amp', False)
+        )
+        
+        training_monitor = TrainingMonitor()
+        
+        # 启动TensorBoard记录
+        tb_logger.start_run(run_id=run)
+        
         best_val_ori = float('-inf')
         best_test_ori = float('-inf')
 
@@ -52,23 +104,80 @@ def run_semi(args):
 
             edge_mask = dataset.graph['edge_masks']
     
-            out = model(dataset.graph['all_feat'], edge_mask)         
-            out = F.log_softmax(out, dim=-1)
+            # 使用混合精度训练
+            with amp_trainer.autocast_context():
+                out = model(dataset.graph['all_feat'], edge_mask)         
+                out = F.log_softmax(out, dim=-1)
+                
+                loss1, loss2 = model.cls_loss(out, dataset.label, dataset.label_global, train_idx, criterion)
+                total_loss = loss1 + loss2
             
-            loss1, loss2 = model.cls_loss(out, dataset.label, dataset.label_global, train_idx, criterion)
+            # 缩放损失并反向传播
+            scaled_loss = amp_trainer.scale_loss(total_loss)
+            scaled_loss.backward()
             
-            (loss1 + loss2).backward()
-            optimizer.step()
-
+            # 梯度裁剪
+            grad_clip = getattr(args, 'grad_clip', 0.0)
+            if grad_clip > 0:
+                grad_norm = clip_gradients(model, max_norm=grad_clip, 
+                                          use_amp=amp_trainer.enabled, 
+                                          scaler=amp_trainer.scaler)
+                if epoch % args.display_step == 0:
+                    tb_logger.log_scalar(f'Run{run}/GradientNorm', grad_norm, epoch)
+            
+            # 更新优化器
+            amp_trainer.step(optimizer)
+            
             result = evaluate(model, dataset, split_idx, eval_func, criterion, args, edge_mask=edge_mask)
+            
+            # 更新学习率（在评估后，以便使用验证指标）
+            if lr_scheduler is not None:
+                if lr_scheduler.scheduler_type == 'plateau':
+                    lr_scheduler.step(result[1].item())  # 使用验证准确率
+                else:
+                    lr_scheduler.step()
+                current_lr = lr_scheduler.get_lr()
+            else:
+                current_lr = args.lr
 
             logger.add_result(run, result[:-1])
+            
+            # 更新训练监控
+            training_monitor.update(
+                train_loss=result[3].item(),
+                train_acc=result[0].item(),
+                val_loss=result[4].item(),
+                val_acc=result[1].item(),
+                test_loss=result[5].item(),
+                test_acc=result[2].item(),
+                lr=current_lr
+            )
+            
+            # TensorBoard记录
+            tb_logger.log_scalars(f'Run{run}/Metrics', {
+                'Train/Loss': result[3].item(),
+                'Train/Acc': result[0].item(),
+                'Val/Loss': result[4].item(),
+                'Val/Acc': result[1].item(),
+                'Test/Loss': result[5].item(),
+                'Test/Acc': result[2].item(),
+            }, epoch)
+            tb_logger.log_scalar(f'Run{run}/LearningRate', current_lr, epoch)
+            
+            # 早停检查
+            if early_stopping is not None:
+                if early_stopping(result[1].item(), model, epoch):
+                    logger.write(f'Early stopping at epoch {epoch}')
+                    logger.write(f'Best validation acc: {100 * early_stopping.best_score:.2f}% at epoch {early_stopping.best_epoch}')
+                    break
                 
             if result[1] > best_val_ori:
                 best_val_ori = result[1]
                 best_test_ori = result[2]
                 if args.save_model:
-                    save_model(args, model, optimizer, run)
+                    save_model(args, model, optimizer, run, epoch=epoch, 
+                              scheduler=lr_scheduler.scheduler if lr_scheduler else None,
+                              best_val_acc=best_val_ori, best_test_acc=best_test_ori)
             
             if epoch % args.display_step == 0:
                 logger.write(f'Epoch: {epoch:02d}, '
@@ -76,8 +185,23 @@ def run_semi(args):
                     f'Valid Loss: {result[4]:.4f}, Valid Acc: {100 * result[1]:.2f}%, '
                     f'Test Loss: {result[5]:.4f}, Test Acc: {100 * result[2]:.2f}%, '
                     f'Best Valid: {100 * best_val_ori:.2f}%, '
-                    f'Best Test: {100 * best_test_ori:.2f}%')
+                    f'Best Test: {100 * best_test_ori:.2f}%, '
+                    f'LR: {current_lr:.6f}')
+        
+        # 保存训练曲线
+        if getattr(args, 'save_training_curves', False) and VISUALIZATION_AVAILABLE:
+            try:
+                curve_path = f'training_curves/run_{run}_{args.dataset}.png'
+                os.makedirs('training_curves', exist_ok=True)
+                plot_training_curves(training_monitor.history, save_path=curve_path)
+                logger.write(f'Training curves saved to {curve_path}')
+            except Exception as e:
+                logger.write(f'Warning: Failed to save training curves: {e}')
+        
         logger.print_statistics(run)
+    
+    # 关闭TensorBoard
+    tb_logger.close()
     results = logger.print_statistics()
     return results
 

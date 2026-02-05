@@ -64,22 +64,62 @@ class Logger(object):
             return self.final_test
 
 
-def save_model(args, model, optimizer, run):
+def save_model(args, model, optimizer, run, epoch=None, scheduler=None, best_val_acc=None, best_test_acc=None):
+    """保存模型检查点，支持断点续训"""
     if not os.path.exists(f'models/{args.dataset}'):
         os.makedirs(f'models/{args.dataset}')
+    
+    checkpoint = {
+        'model_state_dict': model.state_dict(),
+        'optimizer_state_dict': optimizer.state_dict(),
+        'epoch': epoch,
+        'best_val_acc': best_val_acc,
+        'best_test_acc': best_test_acc,
+        'args': args
+    }
+    
+    if scheduler is not None:
+        checkpoint['scheduler_state_dict'] = scheduler.state_dict()
+    
     model_path = f'models/{args.dataset}/{args.postfix}_{run}.pt'
-    torch.save({'model_state_dict': model.state_dict(),
-                'optimizer_state_dict': optimizer.state_dict()
-                }, model_path)
+    torch.save(checkpoint, model_path)
+    
+    # 同时保存最新检查点
+    latest_path = f'models/{args.dataset}/{args.postfix}_{run}_latest.pt'
+    torch.save(checkpoint, latest_path)
 
 
-def load_model(args, model, run):
-    model_path = f'models/{args.dataset}/{args.postfix}_{run}.pt'
+def load_model(args, model, run, optimizer=None, scheduler=None, load_latest=False):
+    """加载模型检查点，支持断点续训"""
+    if load_latest:
+        model_path = f'models/{args.dataset}/{args.postfix}_{run}_latest.pt'
+    else:
+        model_path = f'models/{args.dataset}/{args.postfix}_{run}.pt'
+    
+    if not os.path.exists(model_path):
+        print(f"Warning: Checkpoint {model_path} not found. Starting from scratch.")
+        return model, None, None, None
+    
     checkpoint = torch.load(model_path, map_location='cpu')
     model.load_state_dict(checkpoint['model_state_dict'])
-    # optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+    
+    start_epoch = checkpoint.get('epoch', 0)
+    best_val_acc = checkpoint.get('best_val_acc', None)
+    best_test_acc = checkpoint.get('best_test_acc', None)
+    
+    if optimizer is not None and 'optimizer_state_dict' in checkpoint:
+        optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+    
+    if scheduler is not None and 'scheduler_state_dict' in checkpoint:
+        scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+    
+    print(f"Loaded checkpoint from epoch {start_epoch}")
+    if best_val_acc is not None:
+        print(f"Best validation acc: {best_val_acc:.4f}")
+    if best_test_acc is not None:
+        print(f"Best test acc: {best_test_acc:.4f}")
 
-    return model
+    return model, start_epoch, best_val_acc, best_test_acc
 
 
 def save_result(args, results):
